@@ -1,168 +1,151 @@
-// Початковий список товарів
-let menuData = [
-  // --- НАПОЇ: ГАРЯЧІ ---
+let menuIdCounter = 10;
+
+let menuItems = [
   {
-    id: '1',
+    id: 1,
     name: 'Еспресо',
+    description: 'Класичний насичений шот свіжозмеленої арабіки.',
+    image: 'https://images.unsplash.com/photo-1510591509098-f4fdc6d0ff04?auto=format&fit=crop&q=80&w=800',
     category: 'drinks',
-    subCategory: 'hot',
-    image: 'https://images.unsplash.com/photo-1510591509098-f4fdc6d0ff04?w=500&q=80',
-    description: 'Класичний насичений еспресо з оксамитовою пінкою',
+    subCategory: 'hot_drinks',
     prices: { small: 45, medium: 55, large: 65 },
     price: 45,
+    stock: null,
     isAvailable: true,
-    hasMilkOptions: false
+    hasMilkOptions: true,
   },
   {
-    id: '2',
+    id: 2,
     name: 'Капучино',
+    description: 'Еспресо з оксамитовою молочною піною.',
+    image: 'https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&q=80&w=800',
     category: 'drinks',
-    subCategory: 'hot',
-    image: 'https://images.unsplash.com/photo-1534778101976-62847782c213?w=500&q=80',
-    description: 'Еспресо з ніжним збитим молоком та молочною пінкою',
-    prices: { small: 60, medium: 75, large: 90 },
-    price: 60,
-    isAvailable: true,
-    hasMilkOptions: true
-  },
-  {
-    id: '3',
-    name: 'Лате',
-    category: 'drinks',
-    subCategory: 'hot',
-    image: 'https://images.unsplash.com/photo-1570968915860-54d5c301fa9f?w=500&q=80',
-    description: 'М’який кавовий напій з більшою кількістю молока',
-    prices: { small: 65, medium: 80, large: 95 },
+    subCategory: 'hot_drinks',
+    prices: { small: 65, medium: 78, large: 92 },
     price: 65,
+    stock: null,
     isAvailable: true,
-    hasMilkOptions: true
+    hasMilkOptions: true,
   },
-
-  // --- НАПОЇ: ХОЛОДНІ ---
   {
-    id: '4',
+    id: 3,
     name: 'Айс Лате',
+    description: 'Охолоджене молоко, лід та подвійний еспресо.',
+    image: 'https://images.unsplash.com/photo-1517701604599-bb29b565090c?auto=format&fit=crop&q=80&w=800',
     category: 'drinks',
-    subCategory: 'cold',
-    image: 'https://images.unsplash.com/photo-1517701604599-bb29b565090c?w=500&q=80',
-    description: 'Освіжаючий холодний лате з кубиками льоду',
-    prices: { small: 70, medium: 85, large: 100 },
-    price: 70,
+    subCategory: 'cold_drinks',
+    prices: { small: 75, medium: 88, large: 102 },
+    price: 75,
+    stock: null,
     isAvailable: true,
-    hasMilkOptions: true
+    hasMilkOptions: true,
   },
   {
-    id: '5',
-    name: 'Джміль (Bumble Coffee)',
-    category: 'drinks',
-    subCategory: 'cold',
-    image: 'https://images.unsplash.com/photo-1551024709-8f23befc6f87?w=500&q=80',
-    description: 'Яскравий мікс карамельного сиропу, апельсинового соку та еспресо',
-    prices: { small: 85, medium: 100, large: 115 },
-    price: 85,
-    isAvailable: true,
-    hasMilkOptions: false
-  },
-
-  // --- СТРАВИ: ДЕСЕРТИ ---
-  {
-    id: '6',
-    name: 'Мигдалевий Круасан',
+    id: 4,
+    name: 'Чизкейк Нью-Йорк',
+    description: 'Ніжний вершковий десерт на пісочній основі.',
+    image: 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?auto=format&fit=crop&q=80&w=800',
     category: 'food',
-    subCategory: 'dessert',
-    image: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?w=500&q=80',
-    description: 'Хрусткий французький круасан з мигдалевим кремом та пелюстками',
-    price: 85,
-    stock: 10,
-    isAvailable: true
-  },
-  {
-    id: '7',
-    name: 'Чізкейк Нью-Йорк',
-    category: 'food',
-    subCategory: 'dessert',
-    image: 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?w=500&q=80',
-    description: 'Ніжний сирний десерт на пісочній основі',
-    price: 95,
+    subCategory: 'desserts',
+    prices: null,
+    price: 110,
     stock: 8,
-    isAvailable: true
-  },
-
-  // --- СТРАВИ: ЛАНЧІ ---
-  {
-    id: '8',
-    name: 'Сендвіч з куркою та песто',
-    category: 'food',
-    subCategory: 'lunch',
-    image: 'https://images.unsplash.com/photo-1528735602780-2552fd46c7af?w=500&q=80',
-    description: 'Соковите куряче філе, соус песто, свіжий томат та сир моцарела',
-    price: 130,
-    stock: 5,
-    isAvailable: true
+    isAvailable: true,
+    hasMilkOptions: false,
   },
   {
-    id: '9',
-    name: 'Паніні з шинкою та сиром',
+    id: 5,
+    name: 'Крем-суп гарбузовий',
+    description: 'Теплий ланч із гарбуза, вершків та гарбузового насіння.',
+    image: 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&q=80&w=800',
     category: 'food',
-    subCategory: 'lunch',
-    image: 'https://images.unsplash.com/photo-1509722747041-616f39b57569?w=500&q=80',
-    description: 'Гарячий грильований паніні з соковитою шинкою та розплавленим сиром',
-    price: 115,
-    stock: 7,
-    isAvailable: true
-  }
+    subCategory: 'lunches',
+    prices: null,
+    price: 125,
+    stock: 6,
+    isAvailable: true,
+    hasMilkOptions: false,
+  },
 ];
 
-// 1. Отримання всього меню (GET /api/v1/menu)
 exports.getMenu = (req, res) => {
-  res.json(menuData);
+  return res.status(200).json(menuItems);
 };
 
-// 2. Додавання нової позиції (POST /api/v1/menu)
 exports.createMenuItem = (req, res) => {
-  try {
-    const newItem = {
-      id: Date.now().toString(),
-      isAvailable: true,
-      ...req.body
-    };
+  const payload = req.body;
+  const newItem = {
+    id: ++menuIdCounter,
+    name: payload.name,
+    description: payload.description || '',
+    image: payload.image,
+    category: payload.category === 'dishes' ? 'food' : payload.category,
+    subCategory: payload.subCategory,
+    prices: payload.prices || null,
+    price:
+      payload.price ??
+      (payload.prices ? Number(payload.prices.small || 0) : 0),
+    stock: payload.stock !== undefined ? Number(payload.stock) : null,
+    isAvailable:
+      payload.isAvailable !== undefined
+        ? Boolean(payload.isAvailable)
+        : payload.stock === undefined || Number(payload.stock) > 0,
+    hasMilkOptions: Boolean(payload.hasMilkOptions),
+  };
 
-    menuData.push(newItem);
+  menuItems.unshift(newItem);
 
-    if (req.io) {
-      req.io.emit('menuUpdated', newItem);
-    }
-
-    res.status(201).json(newItem);
-  } catch (err) {
-    res.status(400).json({ message: 'Помилка створення позиції', error: err.message });
+  const io = req.io || req.app.get('socketio') || req.app.get('io');
+  if (io) {
+    io.emit('menu_updated', menuItems);
   }
+
+  return res.status(201).json({ success: true, data: newItem });
 };
 
-// 3. Оновлення позиції (PUT/PATCH /api/v1/menu/:id)
-exports.updateMenuItem = (req, res) => {
-  try {
-    const { id } = req.params;
-    const index = menuData.findIndex((item) => String(item.id) === String(id) || String(item._id) === String(id));
-
-    if (index !== -1) {
-      menuData[index] = { ...menuData[index], ...req.body };
-      return res.status(200).json(menuData[index]);
-    }
-
-    res.status(404).json({ message: 'Позицію не знайдено' });
-  } catch (err) {
-    res.status(400).json({ message: 'Помилка оновлення', error: err.message });
+const patchOrPutItem = (req, res) => {
+  const { id } = req.params;
+  const idx = menuItems.findIndex((item) => String(item.id) === String(id));
+  if (idx === -1) {
+    return res.status(404).json({ success: false, error: 'Позицію меню не знайдено' });
   }
+
+  const updates = { ...req.body };
+  if (updates.category === 'dishes') {
+    updates.category = 'food';
+  }
+  if (updates.stock !== undefined && updates.stock !== null) {
+    updates.stock = Number(updates.stock);
+    if (updates.isAvailable === undefined) {
+      updates.isAvailable = updates.stock > 0;
+    }
+  }
+
+  menuItems[idx] = { ...menuItems[idx], ...updates };
+
+  const io = req.io || req.app.get('socketio') || req.app.get('io');
+  if (io) {
+    io.emit('menu_updated', menuItems);
+  }
+
+  return res.status(200).json({ success: true, data: menuItems[idx] });
 };
 
-// 4. Видалення позиції (DELETE /api/v1/menu/:id)
+exports.updateMenuItem = patchOrPutItem;
+
 exports.deleteMenuItem = (req, res) => {
-  try {
-    const { id } = req.params;
-    menuData = menuData.filter((item) => String(item.id) !== String(id) && String(item._id) !== String(id));
-    res.status(200).json({ message: 'Позицію успішно видалено' });
-  } catch (err) {
-    res.status(400).json({ message: 'Помилка видалення', error: err.message });
+  const { id } = req.params;
+  const exists = menuItems.some((item) => String(item.id) === String(id));
+  if (!exists) {
+    return res.status(404).json({ success: false, error: 'Позицію меню не знайдено' });
   }
+
+  menuItems = menuItems.filter((item) => String(item.id) !== String(id));
+
+  const io = req.io || req.app.get('socketio') || req.app.get('io');
+  if (io) {
+    io.emit('menu_updated', menuItems);
+  }
+
+  return res.status(200).json({ success: true, message: 'Позицію видалено' });
 };

@@ -1,0 +1,10 @@
+﻿node_modules/
+frontend_client/node_modules/
+frontend_client/dist/
+.env
+src/data/orders.json
+
+node_modules/
+__pycache__/
+audit-prod.json
+.env

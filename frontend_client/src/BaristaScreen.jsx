@@ -1,239 +1,240 @@
-import React, { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import { 
-  CheckCircle, Clock, ShoppingBag, Coffee, 
-  Utensils, LayoutGrid, Check, X, RefreshCw, ArrowLeft
+import { io } from 'socket.io-client';
+import {
+  CheckCircle, Clock, ShoppingBag, Coffee,
+  LayoutGrid, Check, X, RefreshCw, ArrowLeft, Calendar, AlertCircle, CheckCircle2, Lock
 } from 'lucide-react';
+import { getStaffAuthHeaders } from './StaffGate';
 
-const ORDERS_API_URL = 'http://localhost:5000/api/v1/orders';
-const MENU_API_URL = 'http://localhost:5000/api/v1/menu';
+const ORDERS_API_URL = '/api/v1/orders';
+const MENU_API_URL = '/api/v1/menu';
+const EARLY_READY_BUFFER_MS = 3 * 60 * 1000;
 
-// 1. ГОЛОВНІ КАТЕГОРІЇ (КРОК 1)
 const MAIN_CATEGORIES = [
-  { 
-    id: 'drinks', 
-    name: 'Напої', 
-    image: 'https://images.unsplash.com/photo-1517701604599-bb29b565090c?auto=format&fit=crop&q=80&w=800' 
+  {
+    id: 'drinks',
+    name: 'Напої',
+    image: 'https://images.unsplash.com/photo-1517701604599-bb29b565090c?auto=format&fit=crop&q=80&w=800',
   },
-  { 
-    id: 'dishes', 
-    name: 'Страви', 
-    image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&q=80&w=800' 
-  }
+  {
+    id: 'dishes',
+    name: 'Страви',
+    image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&q=80&w=800',
+  },
 ];
 
-// 2. ПІДКАТЕГОРІЇ З ЗОБРАЖЕННЯМИ (КРОК 2)
 const SUB_CATEGORIES = {
   drinks: [
-    { 
-      id: 'hot_drinks', 
-      name: 'Гарячі напої', 
-      image: 'https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&q=80&w=800' 
+    {
+      id: 'hot_drinks',
+      name: 'Гарячі напої',
+      image: 'https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&q=80&w=800',
     },
-    { 
-      id: 'cold_drinks', 
-      name: 'Холодні напої', 
-      image: 'https://images.unsplash.com/photo-1517701604599-bb29b565090c?auto=format&fit=crop&q=80&w=800' 
-    }
+    {
+      id: 'cold_drinks',
+      name: 'Холодні напої',
+      image: 'https://images.unsplash.com/photo-1517701604599-bb29b565090c?auto=format&fit=crop&q=80&w=800',
+    },
   ],
   dishes: [
-    { 
-      id: 'desserts', 
-      name: 'Десерти', 
-      image: 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?auto=format&fit=crop&q=80&w=800' 
+    {
+      id: 'desserts',
+      name: 'Десерти',
+      image: 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?auto=format&fit=crop&q=80&w=800',
     },
-    { 
-      id: 'lunches', 
-      name: 'Ланчі', 
-      image: 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&q=80&w=800' 
-    }
-  ]
+    {
+      id: 'lunches',
+      name: 'Ланчі',
+      image: 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&q=80&w=800',
+    },
+  ],
+};
+
+const getScheduledLockInfo = (order, nowMs) => {
+  if (order?.orderType !== 'scheduled' || !order?.scheduledFor) {
+    return { isLocked: false, remainingText: '', unlockTimeText: '' };
+  }
+
+  const scheduledMs = new Date(order.scheduledFor).getTime();
+  if (Number.isNaN(scheduledMs)) {
+    return { isLocked: false, remainingText: '', unlockTimeText: '' };
+  }
+
+  const earliestReadyMs = scheduledMs - EARLY_READY_BUFFER_MS;
+  if (nowMs >= earliestReadyMs) {
+    return { isLocked: false, remainingText: '', unlockTimeText: '' };
+  }
+
+  const remainingSec = Math.ceil((earliestReadyMs - nowMs) / 1000);
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  const unlockDate = new Date(earliestReadyMs);
+  const unlockTimeText = unlockDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  return {
+    isLocked: true,
+    remainingText: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`,
+    unlockTimeText,
+  };
 };
 
 export default function BaristaScreen() {
-  const [activeTab, setActiveTab] = useState('orders'); // 'orders' або 'menu'
-  
+  const [activeTab, setActiveTab] = useState('orders');
   const [orders, setOrders] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Навігація по меню для баристи (Крок 1, 2, 3)
   const [menuStep, setMenuStep] = useState(1);
   const [selectedMainCategory, setSelectedMainCategory] = useState(null);
   const [selectedSubCategory, setSelectedSubCategory] = useState(null);
 
+  const showToast = useCallback((type, text) => setToast({ id: Date.now(), type, text }), []);
+
   useEffect(() => {
-    fetchOrders();
-    fetchMenu();
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const clock = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(clock);
+  }, []);
+
+  const fetchOrders = useCallback(async () => {
+    try {
+      const res = await axios.get(ORDERS_API_URL);
+      const list = Array.isArray(res.data) ? res.data : res.data?.orders || res.data?.data || [];
+      const sorted = [...list].sort(
+        (a, b) => new Date(b.createdAt || Date.now()) - new Date(a.createdAt || Date.now())
+      );
+      setOrders(sorted);
+    } catch {
+      showToast('error', 'Не вдалося отримати замовлення з сервера');
+    }
+  }, [showToast]);
+
+  const fetchMenu = useCallback(async () => {
+    try {
+      const res = await axios.get(MENU_API_URL);
+      const data = Array.isArray(res.data) ? res.data : res.data?.menu || res.data?.data || [];
+      setMenuItems(data);
+    } catch {
+      showToast('error', 'Не вдалося завантажити меню');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      if (!active) return;
+      await Promise.all([fetchOrders(), fetchMenu()]);
+    };
+    load();
 
     const interval = setInterval(() => {
       fetchOrders();
       fetchMenu();
-    }, 3000);
+    }, 5000);
 
-    return () => clearInterval(interval);
-  }, []);
-
-  // Завантаження замовлень
-  const fetchOrders = async () => {
-    let serverOrders = [];
-    let hasServerError = false;
-
-    try {
-      const res = await axios.get(ORDERS_API_URL);
-      if (Array.isArray(res.data)) {
-        serverOrders = res.data;
-      } else if (res.data && Array.isArray(res.data.orders)) {
-        serverOrders = res.data.orders;
-      } else if (res.data && Array.isArray(res.data.data)) {
-        serverOrders = res.data.data;
-      }
-    } catch (err) {
-      hasServerError = true;
-    }
-
-    let localOrders = [];
-    try {
-      const saved = localStorage.getItem('orders');
-      if (saved) localOrders = JSON.parse(saved);
-    } catch (e) {
-      localOrders = [];
-    }
-
-    const combinedOrdersMap = new Map();
-
-    localOrders.forEach((ord) => {
-      const id = String(ord._id || ord.id);
-      if (id) combinedOrdersMap.set(id, ord);
+    const socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
+    socket.on('new_order_to_kds', (newOrd) => {
+      showToast('success', `Нове замовлення #${String(newOrd?.id || '').slice(-4)}`);
+      fetchOrders();
+    });
+    socket.on('order_status_changed', () => fetchOrders());
+    socket.on('order_timer_extended', (ord) => {
+      showToast('success', `Клієнт продовжив таймер для #${String(ord?.id || '').slice(-4)} (+5 хв)`);
+      fetchOrders();
+    });
+    socket.on('menu_updated', (updated) => {
+      if (Array.isArray(updated)) setMenuItems(updated);
     });
 
-    if (!hasServerError) {
-      serverOrders.forEach((ord) => {
-        const id = String(ord._id || ord.id);
-        if (id) combinedOrdersMap.set(id, ord);
-      });
+    return () => {
+      active = false;
+      clearInterval(interval);
+      socket.disconnect();
+    };
+  }, [fetchOrders, fetchMenu, showToast]);
+
+  const handleOrderStatusChange = async (order, newStatus) => {
+    const orderId = order._id || order.id;
+    if (!orderId || busyOrderId) return;
+
+    if (newStatus === 'ready') {
+      const lockInfo = getScheduledLockInfo(order, Date.now());
+      if (lockInfo.isLocked) {
+        showToast(
+          'error',
+          `Зарано: позначити як готове можна з ${lockInfo.unlockTimeText} (за 3 хв до часу видачі)`
+        );
+        return;
+      }
     }
 
-    const merged = Array.from(combinedOrdersMap.values());
-    merged.sort((a, b) => new Date(b.createdAt || Date.now()) - new Date(a.createdAt || Date.now()));
-
-    setOrders(merged);
-  };
-
-  // Завантаження меню
-  const fetchMenu = async () => {
-    try {
-      const res = await axios.get(MENU_API_URL);
-      let data = [];
-      if (Array.isArray(res.data)) {
-        data = res.data;
-      } else if (res.data && Array.isArray(res.data.menu)) {
-        data = res.data.menu;
-      } else if (res.data && Array.isArray(res.data.data)) {
-        data = res.data.data;
-      }
-      if (data.length > 0) {
-        setMenuItems(data);
-      }
-    } catch (err) {
-      console.error('Помилка завантаження меню:', err);
-    }
-  };
-
-  // Зміна статусу замовлення
-  const handleOrderStatusChange = async (orderId, newStatus) => {
+    setBusyOrderId(orderId);
     const completedAtIso = new Date().toISOString();
 
-    const updatedOrders = orders.map((ord) => {
-      const id = String(ord._id || ord.id);
-      if (id === String(orderId)) {
-        return {
-          ...ord,
+    try {
+      await axios.patch(
+        `${ORDERS_API_URL}/${orderId}/status`,
+        {
           status: newStatus,
-          completedAt: newStatus === 'ready' ? completedAtIso : ord.completedAt
-        };
-      }
-      return ord;
-    });
-
-    setOrders(updatedOrders);
-    try {
-      localStorage.setItem('orders', JSON.stringify(updatedOrders));
-    } catch (e) {
-      console.error('Помилка збереження в localStorage:', e);
-    }
-
-    try {
-      await axios.put(`${ORDERS_API_URL}/${orderId}`, { 
-        status: newStatus,
-        completedAt: newStatus === 'ready' ? completedAtIso : undefined
-      });
+          completedAt: newStatus === 'ready' ? completedAtIso : undefined,
+        },
+        { headers: getStaffAuthHeaders() }
+      );
+      showToast('success', 'Статус замовлення оновлено');
+      await fetchOrders();
     } catch (err) {
-      try {
-        await axios.patch(`${ORDERS_API_URL}/${orderId}`, { 
-          status: newStatus,
-          completedAt: newStatus === 'ready' ? completedAtIso : undefined
-        });
-      } catch (patchErr) {
-        console.error('Не вдалося оновити статус на сервері:', patchErr);
-      }
+      showToast('error', err.response?.data?.error || 'Не вдалося оновити статус замовлення');
+    } finally {
+      setBusyOrderId(null);
     }
-
-    fetchOrders();
   };
 
-  // Перемикання наявності товару баристою
   const handleToggleAvailable = async (item) => {
     const itemId = item._id || item.id;
-    const newStatus = item.isAvailable === false ? true : false;
-
-    setMenuItems((prev) =>
-      prev.map((i) => ((i._id || i.id) === itemId ? { ...i, isAvailable: newStatus } : i))
-    );
+    const newStatus = item.isAvailable === false;
 
     try {
-      await axios.put(`${MENU_API_URL}/${itemId}`, { isAvailable: newStatus });
+      await axios.patch(
+        `${MENU_API_URL}/${itemId}`,
+        { isAvailable: newStatus },
+        { headers: getStaffAuthHeaders() }
+      );
+      showToast('success', newStatus ? 'Позицію увімкнено' : 'Позицію вимкнено');
+      await fetchMenu();
     } catch (err) {
-      try {
-        await axios.patch(`${MENU_API_URL}/${itemId}`, { isAvailable: newStatus });
-      } catch (e) {
-        console.error('Помилка зміни статусу в меню:', e);
-      }
+      showToast('error', err.response?.data?.error || 'Помилка зміни наявності');
     }
-    fetchMenu();
   };
 
-  // Зміна кількості страв баристою
   const handleStockChange = async (item, newStock) => {
     const stockVal = Number(newStock);
-    if (isNaN(stockVal) || stockVal < 0) return;
+    if (Number.isNaN(stockVal) || stockVal < 0) return;
     const itemId = item._id || item.id;
 
-    setMenuItems((prev) =>
-      prev.map((i) =>
-        (i._id || i.id) === itemId ? { ...i, stock: stockVal, isAvailable: stockVal > 0 } : i
-      )
-    );
-
     try {
-      await axios.put(`${MENU_API_URL}/${itemId}`, {
-        stock: stockVal,
-        isAvailable: stockVal > 0
-      });
-    } catch (err) {
-      try {
-        await axios.patch(`${MENU_API_URL}/${itemId}`, {
+      await axios.patch(
+        `${MENU_API_URL}/${itemId}`,
+        {
           stock: stockVal,
-          isAvailable: stockVal > 0
-        });
-      } catch (e) {
-        console.error('Помилка оновлення кількості:', e);
-      }
+          isAvailable: stockVal > 0,
+        },
+        { headers: getStaffAuthHeaders() }
+      );
+      await fetchMenu();
+    } catch {
+      showToast('error', 'Помилка оновлення залишку');
     }
-    fetchMenu();
   };
 
-  // Навігація по кроках меню
   const handleSelectMainCategory = (catId) => {
     setSelectedMainCategory(catId);
     setMenuStep(2);
@@ -254,18 +255,14 @@ export default function BaristaScreen() {
     }
   };
 
-  // Ручне оновлення
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
-    await fetchOrders();
-    await fetchMenu();
-    setTimeout(() => setIsRefreshing(false), 500);
+    await Promise.all([fetchOrders(), fetchMenu()]);
+    setTimeout(() => setIsRefreshing(false), 400);
   };
 
-  // Фільтрація меню для кроку 3 (ідентична клієнтській)
   const filteredMenuItems = menuItems.filter((item) => {
     if (!selectedMainCategory) return true;
-
     const itemCat = item.category || item.type;
     const isDrink = itemCat === 'drinks' || itemCat === 'hot_drinks' || itemCat === 'cold_drinks';
     const isDish = itemCat === 'dishes' || itemCat === 'food' || itemCat === 'desserts' || itemCat === 'lunches';
@@ -276,13 +273,12 @@ export default function BaristaScreen() {
     if (selectedSubCategory) {
       const itemSub = item.subCategory || item.subCategoryName || item.category;
       if (itemSub && itemSub !== selectedSubCategory) {
-        if (itemSub !== 'hot_drinks' && itemSub !== 'cold_drinks' && itemSub !== 'desserts' && itemSub !== 'lunches') {
+        if (!['hot_drinks', 'cold_drinks', 'desserts', 'lunches'].includes(itemSub)) {
           return true;
         }
         return false;
       }
     }
-
     return true;
   });
 
@@ -292,9 +288,18 @@ export default function BaristaScreen() {
 
   return (
     <div className="min-h-screen bg-stone-950 text-stone-100 p-4 md:p-8 font-sans" translate="no">
+      {toast && (
+        <div
+          className={`fixed top-5 right-5 z-[100] px-4 py-3 rounded-2xl text-white text-sm font-bold shadow-xl flex items-center gap-2 ${
+            toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+          }`}
+        >
+          {toast.type === 'error' ? <AlertCircle className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+          <span>{toast.text}</span>
+        </div>
+      )}
+
       <div className="max-w-5xl mx-auto space-y-6">
-        
-        {/* ВЕРХНЯ ШАПКА З ВКЛАДКАМИ */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-stone-800 pb-4 gap-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-2xl">
@@ -303,10 +308,10 @@ export default function BaristaScreen() {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-xl md:text-2xl font-black text-amber-500 tracking-tight">Екран Баристи</h1>
-                <button 
+                <button
                   onClick={handleManualRefresh}
                   title="Оновити дані"
-                  className="p-1.5 text-stone-400 hover:text-amber-400 transition bg-stone-900 rounded-xl border border-stone-800"
+                  className="p-1.5 text-stone-400 hover:text-amber-400 transition bg-stone-900 rounded-xl border border-stone-800 cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
                 </button>
@@ -315,25 +320,20 @@ export default function BaristaScreen() {
             </div>
           </div>
 
-          {/* ВКЛАДКИ */}
           <div className="flex bg-stone-900 border border-stone-800 p-1 rounded-2xl w-full sm:w-auto">
             <button
               onClick={() => setActiveTab('orders')}
               className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                activeTab === 'orders'
-                  ? 'bg-amber-500 text-stone-950 shadow-md'
-                  : 'text-stone-400 hover:text-stone-200'
+                activeTab === 'orders' ? 'bg-amber-500 text-stone-950 shadow-md' : 'text-stone-400 hover:text-stone-200'
               }`}
             >
-              <ShoppingBag className="w-4 h-4" /> 
+              <ShoppingBag className="w-4 h-4" />
               Замовлення ({activeOrdersCount})
             </button>
             <button
               onClick={() => setActiveTab('menu')}
               className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                activeTab === 'menu'
-                  ? 'bg-amber-500 text-stone-950 shadow-md'
-                  : 'text-stone-400 hover:text-stone-200'
+                activeTab === 'menu' ? 'bg-amber-500 text-stone-950 shadow-md' : 'text-stone-400 hover:text-stone-200'
               }`}
             >
               <LayoutGrid className="w-4 h-4" /> Меню / Наявність
@@ -341,7 +341,6 @@ export default function BaristaScreen() {
           </div>
         </div>
 
-        {/* ================= ВКЛАДКА "ЗАМОВЛЕННЯ" ================= */}
         {activeTab === 'orders' && (
           <div className="space-y-4">
             <h2 className="text-lg font-black text-stone-200 flex items-center gap-2">
@@ -356,68 +355,62 @@ export default function BaristaScreen() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {orders.map((order, idx) => {
-                  const items = Array.isArray(order.items) 
-                    ? order.items 
-                    : Array.isArray(order.products) 
-                    ? order.products 
-                    : Array.isArray(order.cart) 
-                    ? order.cart 
-                    : [];
-
+                  const items = Array.isArray(order.items) ? order.items : [];
                   const orderId = order._id || order.id || idx;
                   const displayId = String(order.id || orderId).slice(-4);
                   const isReady = order.status === 'ready' || order.status === 'completed' || order.status === 'done';
+                  const isScheduled = order.orderType === 'scheduled' && order.scheduledFor;
+                  const lockInfo = getScheduledLockInfo(order, nowMs);
 
                   return (
-                    <div 
-                      key={orderId} 
+                    <div
+                      key={orderId}
                       className={`bg-stone-900 border p-5 rounded-3xl flex flex-col justify-between space-y-4 transition ${
-                        isReady ? 'border-emerald-500/30 opacity-75' : 'border-amber-500/30 shadow-lg'
+                        isReady
+                          ? 'border-emerald-500/30 opacity-75'
+                          : isScheduled
+                          ? 'border-amber-400 shadow-lg ring-1 ring-amber-400/40'
+                          : 'border-amber-500/30 shadow-lg'
                       }`}
                     >
                       <div className="space-y-3">
                         <div className="flex justify-between items-center border-b border-stone-800 pb-3">
                           <div>
-                            <span className="font-black text-amber-400 text-base">
-                              Замовлення #{displayId}
-                            </span>
-                            {order.userName && (
+                            <span className="font-black text-amber-400 text-base">Замовлення #{displayId}</span>
+                            {(order.userName || order.customerName) && (
                               <span className="text-xs text-stone-400 block font-semibold">
-                                Клієнт: {order.userName}
+                                Клієнт: {order.userName || order.customerName}
+                              </span>
+                            )}
+                            {isScheduled && (
+                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-lg border border-amber-500/30">
+                                <Calendar className="w-3 h-3" /> Відкладене: {order.scheduledFor.replace('T', ' ')}
                               </span>
                             )}
                           </div>
-                          <span className={`text-[10px] px-2.5 py-1 rounded-xl font-bold uppercase ${
-                            isReady ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400 animate-pulse'
-                          }`}>
+                          <span
+                            className={`text-[10px] px-2.5 py-1 rounded-xl font-bold uppercase ${
+                              isReady ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
+                            }`}
+                          >
                             {isReady ? 'Готово' : 'Готується'}
                           </span>
                         </div>
 
                         <div className="space-y-2">
-                          {items.length === 0 ? (
-                            <p className="text-xs text-stone-500 font-bold italic">Склад замовлення порожній</p>
-                          ) : (
-                            items.map((item, i) => {
-                              const itemName = item.name || item.title || item.product?.name || 'Напій';
-                              const itemMilk = item.milkName || item.milk;
-                              const itemSize = item.size;
-
-                              return (
-                                <div key={i} className="flex justify-between items-center text-xs">
-                                  <span className="font-bold text-stone-200">
-                                    {itemName} {itemSize ? `(${itemSize})` : ''} x{item.quantity || item.count || 1}
-                                    {item.isFreeBonus && <span className="text-amber-400 ml-1">(🎁 Бонус)</span>}
-                                  </span>
-                                  {itemMilk && (
-                                    <span className="text-[10px] text-amber-400 bg-stone-950 px-2 py-0.5 rounded-lg border border-stone-800">
-                                      {itemMilk}
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })
-                          )}
+                          {items.map((item, i) => (
+                            <div key={i} className="flex justify-between items-center text-xs">
+                              <span className="font-bold text-stone-200">
+                                {item.name} {item.size ? `(${item.size})` : ''} x{item.quantity || 1}
+                                {item.isFreeBonus && <span className="text-amber-400 ml-1">(Бонус)</span>}
+                              </span>
+                              {item.milkName && (
+                                <span className="text-[10px] text-amber-400 bg-stone-950 px-2 py-0.5 rounded-lg border border-stone-800">
+                                  {item.milkName}
+                                </span>
+                              )}
+                            </div>
+                          ))}
                         </div>
 
                         {order.comment && (
@@ -427,23 +420,41 @@ export default function BaristaScreen() {
                         )}
                       </div>
 
-                      <div className="pt-2 border-t border-stone-800 flex justify-between items-center">
-                        <div>
-                          <div className="font-black text-sm text-stone-100">
-                            {order.totalAmount || order.totalPrice || order.total || order.price || 0} ₴
+                      <div className="pt-2 border-t border-stone-800 flex flex-col gap-2">
+                        <div className="flex justify-between items-center">
+                          <div>
+                            <div className="font-black text-sm text-stone-100">
+                              {order.totalAmount || order.totalPrice || 0} ₴
+                            </div>
+                            <div className="text-[10px] text-stone-500">
+                              Оплата: {order.paymentMethod === 'card' ? 'Карткою' : 'Готівкою'}
+                            </div>
                           </div>
-                          <div className="text-[10px] text-stone-500">
-                            Оплата: {order.paymentMethod === 'card' ? 'Карткою' : 'Готівкою'}
-                          </div>
+
+                          {!isReady && (
+                            <button
+                              disabled={busyOrderId === orderId || lockInfo.isLocked}
+                              onClick={() => handleOrderStatusChange(order, 'ready')}
+                              className={`font-black px-4 py-2.5 rounded-xl text-xs flex items-center gap-1.5 transition ${
+                                lockInfo.isLocked
+                                  ? 'bg-stone-800 text-stone-500 border border-stone-700 cursor-not-allowed'
+                                  : 'bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-stone-950 cursor-pointer'
+                              }`}
+                            >
+                              {lockInfo.isLocked ? <Lock className="w-4 h-4" /> : <CheckCircle className="w-4 h-4" />}
+                              {busyOrderId === orderId
+                                ? 'Оновлення...'
+                                : lockInfo.isLocked
+                                ? `Доступно за ${lockInfo.remainingText}`
+                                : 'Позначити як Готово'}
+                            </button>
+                          )}
                         </div>
 
-                        {!isReady && (
-                          <button
-                            onClick={() => handleOrderStatusChange(orderId, 'ready')}
-                            className="bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-black px-4 py-2.5 rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer active:scale-95"
-                          >
-                            <CheckCircle className="w-4 h-4" /> Позначити як Готово
-                          </button>
+                        {!isReady && lockInfo.isLocked && (
+                          <p className="text-[11px] text-amber-300/90">
+                            Відкладене замовлення можна позначити готовим не раніше ніж за 3 хв до видачі (з {lockInfo.unlockTimeText}).
+                          </p>
                         )}
                       </div>
                     </div>
@@ -454,177 +465,112 @@ export default function BaristaScreen() {
           </div>
         )}
 
-        {/* ================= ВКЛАДКА "МЕНЮ / НАЯВНІСТЬ" (ПОКРОКОВА ЯК У КЛІЄНТА) ================= */}
         {activeTab === 'menu' && (
           <div className="space-y-6">
-
-            {/* КНОПКА «НАЗАД» ДЛЯ КРОКІВ 2 ТА 3 */}
             {menuStep > 1 && (
               <button
                 onClick={handleGoBackMenu}
-                className="flex items-center gap-2 text-stone-200 font-extrabold bg-stone-900 px-5 py-2.5 rounded-2xl border border-stone-800 hover:bg-stone-800 transition active:scale-95 cursor-pointer"
+                className="flex items-center gap-2 text-stone-200 font-extrabold bg-stone-900 px-5 py-2.5 rounded-2xl border border-stone-800 hover:bg-stone-800 transition cursor-pointer"
               >
                 <ArrowLeft className="w-5 h-5 text-amber-500" />
                 <span>Назад</span>
               </button>
             )}
 
-            {/* КРОК 1: ДВІ ВЕЛИКІ КНОПКИ З КАРТИНКАМИ (Напої / Страви) */}
             {menuStep === 1 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
                 {MAIN_CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}
                     onClick={() => handleSelectMainCategory(cat.id)}
-                    className="group relative h-80 rounded-3xl overflow-hidden shadow-lg hover:shadow-2xl transition-all duration-300 text-left active:scale-98 border border-stone-800 cursor-pointer"
+                    className="group relative h-80 rounded-3xl overflow-hidden shadow-lg text-left border border-stone-800 cursor-pointer"
                   >
-                    <img 
-                      src={cat.image} 
-                      alt={cat.name} 
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-80 group-hover:opacity-100" 
-                    />
+                    <img src={cat.image} alt={cat.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-80" />
                     <div className="absolute inset-0 bg-gradient-to-t from-stone-950/90 via-stone-950/40 to-transparent flex items-end p-8">
-                      <span className="text-4xl font-black text-white tracking-wide group-hover:text-amber-400 transition-colors">
-                        {cat.name}
-                      </span>
+                      <span className="text-4xl font-black text-white group-hover:text-amber-400 transition-colors">{cat.name}</span>
                     </div>
                   </button>
                 ))}
               </div>
             )}
 
-            {/* КРОК 2: ПІДКАТЕГОРІЇ З КАРТИНКАМИ */}
             {menuStep === 2 && selectedMainCategory && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
                 {SUB_CATEGORIES[selectedMainCategory].map((sub) => (
                   <button
                     key={sub.id}
                     onClick={() => handleSelectSubCategory(sub.id)}
-                    className="group relative h-80 rounded-3xl overflow-hidden shadow-lg hover:shadow-2xl transition-all duration-300 text-left active:scale-98 border border-stone-800 cursor-pointer"
+                    className="group relative h-80 rounded-3xl overflow-hidden shadow-lg text-left border border-stone-800 cursor-pointer"
                   >
-                    <img 
-                      src={sub.image} 
-                      alt={sub.name} 
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-80 group-hover:opacity-100" 
-                    />
+                    <img src={sub.image} alt={sub.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-80" />
                     <div className="absolute inset-0 bg-gradient-to-t from-stone-950/90 via-stone-950/40 to-transparent flex items-end p-8">
-                      <span className="text-3xl font-black text-white tracking-wide group-hover:text-amber-400 transition-colors">
-                        {sub.name}
-                      </span>
+                      <span className="text-3xl font-black text-white group-hover:text-amber-400 transition-colors">{sub.name}</span>
                     </div>
                   </button>
                 ))}
               </div>
             )}
 
-            {/* КРОК 3: КАРТКИ ТОВАРІВ З КНОПКОЮ НАЯВНОСТІ */}
             {menuStep === 3 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-                {filteredMenuItems.length === 0 ? (
-                  <div className="col-span-full bg-stone-900 rounded-3xl p-12 text-center border border-stone-800 space-y-2">
-                    <p className="text-stone-400 font-bold">У цій категорії поки немає товарів.</p>
-                  </div>
-                ) : (
-                  filteredMenuItems.map((item) => {
-                    const itemId = item._id || item.id;
-                    const isAvailable = item.isAvailable !== false;
-                    const cat = item.category || item.type;
-                    const isFood = cat === 'food' || cat === 'dishes' || cat === 'desserts' || cat === 'lunches';
+                {filteredMenuItems.map((item) => {
+                  const itemId = item._id || item.id;
+                  const isAvailable = item.isAvailable !== false;
+                  const cat = item.category || item.type;
+                  const isFood = cat === 'food' || cat === 'dishes' || cat === 'desserts' || cat === 'lunches';
 
-                    const itemPriceDisplay = item.prices 
-                      ? (typeof item.prices === 'object' ? `від ${item.prices.small || Object.values(item.prices)[0]} ₴` : `${item.prices} ₴`)
-                      : `${item.price || 0} ₴`;
-
-                    return (
-                      <div
-                        key={itemId}
-                        className={`bg-stone-900 rounded-3xl overflow-hidden border transition-all flex flex-col justify-between hover:border-stone-700 shadow-md ${
-                          !isAvailable ? 'border-rose-900/50 bg-stone-900/60' : 'border-stone-800'
-                        }`}
-                      >
-                        <div>
-                          <div className="h-60 overflow-hidden relative group bg-stone-950">
-                            {item.image ? (
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                className={`w-full h-full object-cover transition duration-300 group-hover:scale-105 ${
-                                  !isAvailable ? 'grayscale-[50%] opacity-50' : ''
-                                }`}
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-stone-600 font-bold">
-                                Без фото
-                              </div>
-                            )}
-
-                            {!isAvailable && (
-                              <div className="absolute inset-0 bg-stone-950/70 flex items-center justify-center">
-                                <span className="bg-rose-600/90 text-white text-xs font-black px-4 py-2 rounded-2xl uppercase tracking-wider shadow-lg border border-rose-500/30">
-                                  Немає в наявності
-                                </span>
-                              </div>
-                            )}
-
-                            <span className="absolute bottom-4 right-4 bg-stone-950/90 text-amber-400 px-5 py-2 rounded-full font-black text-lg backdrop-blur-md shadow-md border border-stone-800">
-                              {itemPriceDisplay}
-                            </span>
-                          </div>
-
-                          <div className="p-6 space-y-3">
-                            <h3 className="font-black text-2xl text-stone-100 leading-tight">{item.name}</h3>
-                            <p className="text-stone-400 text-sm leading-relaxed">{item.description}</p>
-                            
-                            {/* Редагування кількості для страв */}
-                            {isFood && (
-                              <div className="flex items-center gap-2 pt-1 border-t border-stone-800/80">
-                                <span className="text-xs text-stone-400 font-bold">Залишок в наявності:</span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  value={item.stock ?? 0}
-                                  onChange={(e) => handleStockChange(item, e.target.value)}
-                                  className="w-16 px-2 py-1 bg-stone-950 border border-stone-700 rounded-xl text-center text-sm font-black text-amber-400 focus:outline-none focus:border-amber-500"
-                                />
-                                <span className="text-xs text-stone-500 font-bold">шт.</span>
-                              </div>
-                            )}
-                          </div>
+                  return (
+                    <div
+                      key={itemId}
+                      className={`bg-stone-900 rounded-3xl overflow-hidden border flex flex-col justify-between ${
+                        !isAvailable ? 'border-rose-900/50 bg-stone-900/60' : 'border-stone-800'
+                      }`}
+                    >
+                      <div>
+                        <div className="aspect-[4/3] overflow-hidden relative bg-stone-950">
+                          <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                          <span className="absolute bottom-4 right-4 bg-stone-950/90 text-amber-400 px-5 py-2 rounded-full font-black text-lg border border-stone-800">
+                            {item.prices ? `від ${item.prices.small || 0} ₴` : `${item.price || 0} ₴`}
+                          </span>
                         </div>
-
-                        {/* КНОПКА ЗМІНИ НАЯВНОСТІ (ЗАМІСТЬ ДОДАТИ У КОШИК) */}
-                        <div className="p-6 pt-0">
-                          <button
-                            onClick={() => handleToggleAvailable(item)}
-                            className={`w-full font-black py-4 px-5 rounded-2xl flex items-center justify-center gap-2 shadow-md transition-all text-base cursor-pointer active:scale-98 ${
-                              isAvailable
-                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500/30'
-                                : 'bg-rose-500/20 text-rose-400 border border-rose-500/40 hover:bg-rose-500/30'
-                            }`}
-                          >
-                            {isAvailable ? (
-                              <>
-                                <Check className="w-5 h-5 text-emerald-400" />
-                                <span>В наявності (Натисніть щоб вимкнути)</span>
-                              </>
-                            ) : (
-                              <>
-                                <X className="w-5 h-5 text-rose-400" />
-                                <span>Немає (Натисніть щоб увімкнути)</span>
-                              </>
-                            )}
-                          </button>
+                        <div className="p-6 space-y-3">
+                          <h3 className="font-black text-2xl text-stone-100">{item.name}</h3>
+                          <p className="text-stone-400 text-sm">{item.description}</p>
+                          {isFood && (
+                            <div className="flex items-center gap-2 pt-1 border-t border-stone-800/80">
+                              <span className="text-xs text-stone-400 font-bold">Залишок:</span>
+                              <input
+                                type="number"
+                                min="0"
+                                value={item.stock ?? 0}
+                                onChange={(e) => handleStockChange(item, e.target.value)}
+                                className="w-16 px-2 py-1 bg-stone-950 border border-stone-700 rounded-xl text-center text-sm font-black text-amber-400"
+                              />
+                              <span className="text-xs text-stone-500 font-bold">шт.</span>
+                            </div>
+                          )}
                         </div>
                       </div>
-                    );
-                  })
-                )}
+                      <div className="p-6 pt-0">
+                        <button
+                          onClick={() => handleToggleAvailable(item)}
+                          className={`min-h-[48px] w-full font-black py-4 px-5 rounded-2xl flex items-center justify-center gap-2 text-base cursor-pointer ${
+                            isAvailable
+                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                              : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                          }`}
+                        >
+                          {isAvailable ? <Check className="w-5 h-5" /> : <X className="w-5 h-5" />}
+                          <span>{isAvailable ? 'В наявності' : 'Немає в наявності'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
-
           </div>
         )}
-
       </div>
     </div>
   );
